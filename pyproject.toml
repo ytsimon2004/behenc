@@ -1,0 +1,32 @@
+[project]
+name = "behenc"
+version = "0.1.0"
+description = "Standalone behavioral encoding design-matrix algorithms, isolated from wfanalysis"
+readme = "README.md"
+authors = [
+    { name = "Yu-Ting Wei", email = "ytsimon2004@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=1.26",
+    "polars>=1.30.0",
+    "scipy>=1.14",
+    "numba>=0.59.0",
+    "scikit-learn>=1.7.0",
+]
+
+[project.optional-dependencies]
+# The IBL design matrix is not vendored here; behenc.ibl forwards to upstream.
+ibl = ["neurencoding"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
