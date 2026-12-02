@@ -87,6 +87,30 @@ def test_prepare_xy_respects_covariate_range(data):
     assert x.shape[1] == 10
 
 
+def test_design_matrix_does_not_depend_on_neuron(data, params):
+    x = data.design_matrix(params)
+
+    assert np.array_equal(x, data.prepare_xy(params, neuron=0)[0])
+    assert np.array_equal(x, data.prepare_xy(params, neuron=1)[0])
+
+
+def test_binned_activity_differs_per_neuron(data, params):
+    a = data.binned_activity(params, neuron=0)
+    b = data.binned_activity(params, neuron=1)
+
+    assert a.shape == b.shape
+    assert not np.array_equal(a, b)
+    assert a.sum() == pytest.approx(data.activity[0].sum(), rel=1e-6)
+
+
+def test_time_edges_span_the_recording(data, params):
+    edges = data.time_edges(params)
+
+    assert edges[0] == data.t[0]
+    assert np.allclose(np.diff(edges), 1 / params.temporal_hz)
+    assert edges.size - 1 == data.design_matrix(params).shape[0]
+
+
 def test_prepare_xy_requires_neuron_when_ambiguous(data, params):
     with pytest.raises(ValueError, match='specify which one'):
         data.prepare_xy(params)
@@ -130,6 +154,103 @@ def test_cross_validate_fold_count(data, params):
     assert [f.index for f in res.folds] == [0, 1, 2, 3]
 
 
+def test_shuffled_folds_still_partition_the_data(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y, shuffle=True)
+
+    covered = np.concatenate([f.test_index for f in res.folds])
+    assert np.array_equal(np.sort(covered), np.arange(x.shape[0]))
+
+
+def test_shuffled_folds_are_not_contiguous(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    contiguous = cross_validate(x, y, shuffle=False).folds[0].test_index
+    shuffled = cross_validate(x, y, shuffle=True).folds[0].test_index
+
+    assert np.array_equal(contiguous, np.arange(contiguous.size))
+    assert not np.array_equal(shuffled, np.sort(shuffled)[:shuffled.size]) or shuffled.max() > contiguous.max()
+
+
+def test_shuffle_is_reproducible(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    a = cross_validate(x, y, shuffle=True, random_state=7)
+    b = cross_validate(x, y, shuffle=True, random_state=7)
+
+    assert np.array_equal(a.folds[0].test_index, b.folds[0].test_index)
+    assert a.d2 == b.d2
+
+
+def test_contiguous_folds_penalise_drift(times, position, params):
+    """A drifting baseline tanks contiguous d2 but not shuffled d2."""
+    rng = np.random.default_rng(1)
+    tuned = 0.3 + 3.0 * np.exp(-((position - FIELD_CENTRE) ** 2) / (2 * 8 ** 2))
+    drift = np.linspace(1.6, 0.4, times.size)
+    counts = rng.poisson(tuned * drift / SAMPLING_RATE * 10).astype(float)
+
+    drifting = LNPInput(t=times, covariate=position, activity=counts)
+    x, y = drifting.prepare_xy(params)
+
+    assert cross_validate(x, y, shuffle=False).d2 < cross_validate(x, y, shuffle=True).d2
+
+
+@pytest.fixture
+def laps(times, params) -> np.ndarray:
+    """Lap index per design-matrix row, for the 0-100 cm sawtooth in ``position``."""
+    edges = np.arange(times[0], times[-1] + 1 / params.temporal_hz, 1 / params.temporal_hz)
+    return ((edges[:-1] * 12) // TRACK_LENGTH).astype(int)
+
+
+def test_group_folds_hold_out_whole_laps(data, params, laps):
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y, groups=laps)
+
+    for fold in res.folds:
+        held_out = set(laps[fold.test_index])
+        trained_on = set(np.delete(laps, fold.test_index))
+        assert not (held_out & trained_on)
+
+
+def test_group_folds_partition_the_data(data, params, laps):
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y, groups=laps)
+
+    covered = np.concatenate([f.test_index for f in res.folds])
+    assert np.array_equal(np.sort(covered), np.arange(x.shape[0]))
+
+
+def test_group_folds_still_recover_the_field(data, params, laps):
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y, groups=laps)
+
+    expected = FIELD_CENTRE / TRACK_LENGTH * params.n_bins
+    assert res.d2 > 0.05
+    assert abs(int(np.argmax(res.coef)) - expected) <= 2
+
+
+def test_shuffled_folds_inflate_an_autocorrelated_signal(times, position, params, laps):
+    """A slow untuned signal scores above zero on shuffled folds but not on lap folds."""
+    rng = np.random.default_rng(3)
+    slow = np.convolve(rng.poisson(1.0, times.size).astype(float),
+                       np.ones(int(SAMPLING_RATE)) / SAMPLING_RATE, mode='same')
+
+    smeared = LNPInput(t=times, covariate=position, activity=slow)
+    x, y = smeared.prepare_xy(params)
+
+    assert cross_validate(x, y, shuffle=True).d2 > cross_validate(x, y, groups=laps).d2
+
+
+def test_groups_rejects_wrong_length(data, params, laps):
+    x, y = data.prepare_xy(params, neuron=0)
+    with pytest.raises(ValueError, match='groups has'):
+        cross_validate(x, y, groups=laps[:-1])
+
+
+def test_groups_rejects_too_few_groups(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    with pytest.raises(ValueError, match='fewer than n_splits'):
+        cross_validate(x, y, n_splits=5, groups=np.zeros(x.shape[0], dtype=int))
+
+
 def test_folds_partition_the_data(data, params):
     x, y = data.prepare_xy(params, neuron=0)
     res = cross_validate(x, y, n_splits=5)
@@ -144,6 +265,32 @@ def test_best_fold_has_highest_d2(data, params):
 
     assert res.best.d2 == max(f.d2 for f in res.folds)
     assert np.array_equal(res.coef, res.best.coef)
+
+
+def test_tuning_recovers_the_place_field(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    tuning = cross_validate(x, y).tuning()
+
+    expected = FIELD_CENTRE / TRACK_LENGTH * params.n_bins
+    assert tuning.shape == (params.n_bins,)
+    assert np.all(tuning > 0)
+    assert abs(int(np.argmax(tuning)) - expected) <= 2
+
+
+def test_tuning_predicts_observed_rate_scale(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y)
+
+    # a one-hot row predicts per-bin counts, so the mean tuning tracks mean activity
+    assert res.tuning().mean() == pytest.approx(y.mean(), rel=0.5)
+
+
+def test_intercept_is_recorded(data, params):
+    x, y = data.prepare_xy(params, neuron=0)
+    fold = cross_validate(x, y).folds[0]
+
+    assert isinstance(fold.intercept, float)
+    assert np.isfinite(fold.intercept)
 
 
 def test_fold_shapes(data, params):
@@ -172,6 +319,12 @@ def test_foreach_evaluate_yields_every_neuron(data, params):
 
     assert list(results) == [0, 1]
     assert results[0].d2 > results[1].d2
+
+
+def test_of_rejects_activity_length_mismatch(times, activity):
+    """Rigs log a few more frame triggers than the imaging pipeline returns."""
+    with pytest.raises(ValueError, match='activity_t has'):
+        LNPInput.of(times, times % TRACK_LENGTH, times, activity[:, :-2])
 
 
 def test_input_rejects_mismatched_covariate(times):

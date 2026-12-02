@@ -13,7 +13,7 @@ import numpy as np
 from scipy.interpolate import interp1d
 from scipy.stats import pearsonr
 from sklearn.linear_model import PoissonRegressor
-from sklearn.model_selection import KFold
+from sklearn.model_selection import GroupKFold, KFold
 
 __all__ = [
     'BinParams',
@@ -89,11 +89,65 @@ class LNPInput:
         activity_t = np.asarray(activity_t, dtype=float)
         activity = np.asarray(activity, dtype=float)
 
+        if activity_t.shape[0] != activity.shape[-1]:
+            raise ValueError(
+                f'activity_t has {activity_t.shape[0]} samples but activity has '
+                f'{activity.shape[-1]}. Acquisition logs often record a few more frame '
+                'triggers than the imaging pipeline returns; truncate the longer one '
+                'yourself, since which end to drop is a property of the rig, not of the data'
+            )
+
         keep = (activity_t >= covariate_t[0]) & (activity_t <= covariate_t[-1])
         t = activity_t[keep]
         interp = interp1d(covariate_t, np.asarray(covariate, dtype=float), kind='nearest')
 
         return cls(t=t, covariate=interp(t), activity=activity[..., keep])
+
+    def time_edges(self, params: BinParams = BinParams()) -> np.ndarray:
+        """Edges of the design matrix time bins."""
+        ret = np.arange(self.t[0], self.t[-1] + 1 / params.temporal_hz, 1 / params.temporal_hz)
+        if len(ret) < 2:
+            raise ValueError('recording is shorter than one time bin')
+        return ret
+
+    def design_matrix(self, params: BinParams = BinParams(),
+                      normalize: bool = False) -> np.ndarray:
+        """Bin the covariate into a design matrix.
+
+        The result does not depend on the neuron, so fitting many neurons against the
+        same covariate should build it once and reuse it.
+
+        :param params: Binning parameters. `BinParams`
+        :param normalize: Scale each row to sum to 1, giving fractional occupancy
+            instead of sample counts. `bool`
+        :return: ``(n_time_bins, params.n_bins)``. `Array[float, [T, B]]`
+        """
+        low, high = params.covariate_range or (np.nanmin(self.covariate), np.nanmax(self.covariate))
+        if not high > low:
+            raise ValueError(f'covariate range must be increasing, got ({low}, {high})')
+
+        c_edges = np.linspace(low, high, params.n_bins + 1)
+        ret, _, _ = np.histogram2d(self.t, self.covariate,
+                                   bins=[self.time_edges(params), c_edges])
+
+        if normalize:
+            total = ret.sum(axis=1, keepdims=True)
+            ret = np.divide(ret, total, out=np.zeros_like(ret), where=total > 0)
+
+        return ret
+
+    def binned_activity(self, params: BinParams = BinParams(),
+                        neuron: int | None = None) -> np.ndarray:
+        """Sum one neuron's activity into the design matrix time bins.
+
+        :param params: Binning parameters. `BinParams`
+        :param neuron: Which neuron to take from a 2D ``activity``. Required if there is
+            more than one. `int | None`
+        :return: ``(n_time_bins,)``. `Array[float, T]`
+        """
+        activity = self.activity if self.activity.ndim == 1 else self.activity[self._neuron_index(neuron)]
+        ret, _ = np.histogram(self.t, bins=self.time_edges(params), weights=activity)
+        return ret
 
     def prepare_xy(self, params: BinParams = BinParams(),
                    neuron: int | None = None,
@@ -108,25 +162,8 @@ class LNPInput:
         :return: ``(X, y)`` with shapes ``(n_time_bins, params.n_bins)`` and ``(n_time_bins,)``.
             `tuple[Array[float, [T, B]], Array[float, T]]`
         """
-        activity = self.activity if self.activity.ndim == 1 else self.activity[self._neuron_index(neuron)]
-
-        t_edges = np.arange(self.t[0], self.t[-1] + 1 / params.temporal_hz, 1 / params.temporal_hz)
-        if len(t_edges) < 2:
-            raise ValueError('recording is shorter than one time bin')
-
-        low, high = params.covariate_range or (np.nanmin(self.covariate), np.nanmax(self.covariate))
-        if not high > low:
-            raise ValueError(f'covariate range must be increasing, got ({low}, {high})')
-        c_edges = np.linspace(low, high, params.n_bins + 1)
-
-        x, _, _ = np.histogram2d(self.t, self.covariate, bins=[t_edges, c_edges])
-        y, _ = np.histogram(self.t, bins=t_edges, weights=activity)
-
-        if normalize:
-            total = x.sum(axis=1, keepdims=True)
-            x = np.divide(x, total, out=np.zeros_like(x), where=total > 0)
-
-        return x, y
+        return (self.design_matrix(params, normalize=normalize),
+                self.binned_activity(params, neuron=neuron))
 
     def _neuron_index(self, neuron: int | None) -> int:
         if neuron is not None:
@@ -148,6 +185,8 @@ class FoldResult:
     """Fraction of Poisson deviance explained, i.e. ``PoissonRegressor.score``."""
     coef: np.ndarray
     """Tuning weights fitted on this fold, one per covariate bin. `Array[float, B]`"""
+    intercept: float
+    """Fitted log baseline; ``exp(intercept + coef)`` is the predicted rate per bin."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,6 +203,15 @@ class LNPResult:
     def coef(self) -> np.ndarray:
         """Tuning weights of the best fold, one per covariate bin. `Array[float, B]`"""
         return self.best.coef
+
+    def tuning(self) -> np.ndarray:
+        """Predicted activity per covariate bin, in units of ``y``.
+
+        The rate a one-hot design matrix row would predict, i.e.
+        ``exp(intercept + coef)`` of the best fold. Multiply by the design matrix
+        row rate to read it in Hz.
+        """
+        return np.exp(self.best.intercept + self.best.coef)
 
     @property
     def mse(self) -> float:
@@ -189,17 +237,38 @@ def cross_validate(x: np.ndarray,
                    y: np.ndarray,
                    n_splits: int = 5,
                    alpha: float = 1.0,
-                   max_iter: int = 300) -> LNPResult:
+                   max_iter: int = 300,
+                   shuffle: bool = False,
+                   random_state: int | None = 0,
+                   groups: np.ndarray | None = None) -> LNPResult:
     """Fit a Poisson GLM with k-fold cross-validation.
 
-    Folds are contiguous blocks of time: the split is not shuffled, so training and
-    test data stay temporally separated and autocorrelated behavior cannot leak across.
+    The fold strategy is a real trade-off, so pick it deliberately. Contiguous folds
+    (``shuffle=False``) keep training and test data temporally separated, so
+    autocorrelated behavior cannot leak across and inflate the score. But they assume
+    the recording is stationary: if firing rates drift over the session, the model
+    carries the wrong baseline into the held-out block and the deviance penalty for
+    that offset can swamp real tuning, driving ``d2`` negative. Shuffled folds remove
+    the drift sensitivity at the cost of some optimism, since neighbouring time bins
+    then land on both sides of the split.
+
+    ``groups`` escapes that trade-off where the recording has a natural repeating unit,
+    such as a lap on a belt or a trial. Whole groups are held out together, so no time
+    bin is ever scored against its own neighbours, while the folds still spread over the
+    whole session rather than sitting in one block of it. Prefer it whenever the signal
+    outlasts one time bin — calcium transients above all — because shuffled folds then
+    score a transient against its own tail.
 
     :param x: Design matrix, ``(n_time_bins, n_covariate_bins)``. `Array[float, [T, B]]`
     :param y: Binned activity, non-negative as the Poisson likelihood requires. `Array[float, T]`
     :param n_splits: Number of folds. `int`
     :param alpha: L2 regularization strength passed to ``PoissonRegressor``. `float`
     :param max_iter: Solver iteration cap. `int`
+    :param shuffle: Draw folds at random instead of as contiguous blocks of time.
+        Ignored when ``groups`` is given. `bool`
+    :param random_state: Seed used when ``shuffle`` is set. `int | None`
+    :param groups: Group label per time bin, e.g. a lap or trial index. Held out whole,
+        via ``GroupKFold``. `Array[int, T] | None`
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -209,8 +278,20 @@ def cross_validate(x: np.ndarray,
     if np.any(y < 0):
         raise ValueError('y must be non-negative for a Poisson model; rectify or offset the signal')
 
+    if groups is None:
+        kf = KFold(n_splits=n_splits, shuffle=shuffle, random_state=random_state if shuffle else None)
+        splits = kf.split(x)
+    else:
+        groups = np.asarray(groups)
+        if groups.shape[0] != x.shape[0]:
+            raise ValueError(f'groups has {groups.shape[0]} entries but X has {x.shape[0]} rows')
+        n_groups = np.unique(groups).size
+        if n_groups < n_splits:
+            raise ValueError(f'groups holds {n_groups} distinct values, fewer than n_splits={n_splits}')
+        splits = GroupKFold(n_splits=n_splits).split(x, y, groups=groups)
+
     folds = []
-    for i, (train, test) in enumerate(KFold(n_splits=n_splits, shuffle=False).split(x)):
+    for i, (train, test) in enumerate(splits):
         model = PoissonRegressor(alpha=alpha, max_iter=max_iter)
         model.fit(x[train], y[train])
 
@@ -223,6 +304,7 @@ def cross_validate(x: np.ndarray,
             mse=float(np.mean((y[test] - y_pred) ** 2)),
             d2=float(model.score(x[test], y[test])),
             coef=model.coef_,
+            intercept=float(model.intercept_),
         ))
 
     return LNPResult(folds=folds)
@@ -232,7 +314,9 @@ def foreach_evaluate(data: LNPInput,
                      params: BinParams = BinParams(),
                      n_splits: int = 5,
                      alpha: float = 1.0,
-                     normalize: bool = False) -> Iterator[tuple[int, LNPResult]]:
+                     normalize: bool = False,
+                     shuffle: bool = False,
+                     groups: np.ndarray | None = None) -> Iterator[tuple[int, LNPResult]]:
     """Cross-validate every neuron in turn, yielding ``(neuron_index, result)``.
 
     :param data: Aligned covariate and activity. `LNPInput`
@@ -240,8 +324,14 @@ def foreach_evaluate(data: LNPInput,
     :param n_splits: Number of cross-validation folds. `int`
     :param alpha: L2 regularization strength. `float`
     :param normalize: Pass fractional occupancy rather than counts to the model. `bool`
+    :param shuffle: Draw folds at random; see :func:`cross_validate` for the trade-off. `bool`
+    :param groups: Group label per time bin, held out whole; see :func:`cross_validate`.
+        `Array[int, T] | None`
     """
+    x = data.design_matrix(params, normalize=normalize)
+
     for i in range(data.n_neurons):
         neuron = None if data.activity.ndim == 1 else i
-        x, y = data.prepare_xy(params, neuron=neuron, normalize=normalize)
-        yield i, cross_validate(x, y, n_splits=n_splits, alpha=alpha)
+        y = data.binned_activity(params, neuron=neuron)
+        yield i, cross_validate(x, y, n_splits=n_splits, alpha=alpha,
+                                shuffle=shuffle, groups=groups)
