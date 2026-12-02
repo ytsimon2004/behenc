@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 # The IBL design matrix is not vendored here; behenc.ibl forwards to upstream.
 ibl = ["neurencoding"]
-test = ["stimpyp", "neuralib-parser", "neuralib-imaging"]
+test = ["stimpyp", "neuralib-parser", "neuralib-imaging", "neuralib-metric"]
 
 [build-system]
 requires = ["hatchling"]

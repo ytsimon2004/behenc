@@ -252,6 +252,7 @@ ibl = [
 ]
 test = [
     { name = "neuralib-imaging" },
+    { name = "neuralib-metric" },
     { name = "neuralib-parser" },
     { name = "stimpyp" },
 ]
@@ -268,6 +269,7 @@ requires-dist = [
     { name = "ipykernel", specifier = ">=7.4.0" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "neuralib-imaging", marker = "extra == 'test'" },
+    { name = "neuralib-metric", marker = "extra == 'test'" },
     { name = "neuralib-parser", marker = "extra == 'test'" },
     { name = "neurencoding", marker = "extra == 'ibl'" },
     { name = "numba", specifier = ">=0.59.0" },
@@ -1845,6 +1847,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a7/d3/c0a50662b6654fba6a1231473b2958fe8784c20df9b3c5f4e06b8856d4df/neuralib_imaging-0.7.2.tar.gz", hash = "sha256:a450dd3b3e35c14fd99f81a448e24dbb2fd941f952288469b8618b7e8d934020", size = 29690, upload-time = "2026-03-21T22:07:04.863Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/a1/360951931ecb9fe894edec58ad1f0b5c3685d51d01400cac20d41b705bfa/neuralib_imaging-0.7.2-py3-none-any.whl", hash = "sha256:5fb862701904bd9d32cc8bf29894040778d1788db0b50c182eaccc7d071faaac", size = 30753, upload-time = "2026-03-21T22:07:05.66Z" },
+]
+
+[[package]]
+name = "neuralib-metric"
+version = "0.7.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "neuralib-utils", extra = ["all"] },
+    { name = "numba" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5c/34/322c38e85216e2faa6eaa1df5a79c982e20014165f71ea0e74d4cfd06681/neuralib_metric-0.7.2.tar.gz", hash = "sha256:9d4b55a0b280663ef0879c015ddf4defb9fb5119bae3022c64adf49780917b2c", size = 18970, upload-time = "2026-05-27T18:18:55.58Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/d4/d7a66376cd3d78c81a95142ecfc02643950adc7e6f56bb1c23ec11b24819/neuralib_metric-0.7.2-py3-none-any.whl", hash = "sha256:f63ce1f282fb96a230ff23020fffbc4e006bc01898ebac564660b46e986fc900", size = 20385, upload-time = "2026-05-27T18:18:54.611Z" },
 ]
 
 [[package]]

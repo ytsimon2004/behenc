@@ -110,6 +110,36 @@ class LNPInput:
             raise ValueError('recording is shorter than one time bin')
         return ret
 
+    def bin_labels(self, label_t: np.ndarray,
+                   label: np.ndarray,
+                   params: BinParams = BinParams()) -> np.ndarray:
+        """Carry a per-sample label onto the design matrix time bins.
+
+        Cross-validation groups are naturally defined on the behavioral clock — a lap
+        counter, a trial index, a block — while ``groups`` in :func:`cross_validate`
+        wants one label per design matrix row. This resamples the first onto the second,
+        taking the nearest sample so a label never lands between two values.
+
+        :param label_t: Sample times of the label, in seconds, increasing. `Array[float, N]`
+        :param label: Label at each of those times. `Array[Any, N]`
+        :param params: Binning parameters. `BinParams`
+        :return: ``(n_time_bins,)``, with ``label``'s dtype. `Array[Any, T]`
+        """
+        label_t = np.asarray(label_t, dtype=float)
+        label = np.asarray(label)
+
+        if label_t.shape[0] != label.shape[0]:
+            raise ValueError(f'label_t has {label_t.shape[0]} samples but label has '
+                             f'{label.shape[0]}; both describe the same clock')
+        if np.any(np.diff(label_t) < 0):
+            raise ValueError('label_t must be increasing')
+
+        edges = self.time_edges(params)[:-1]
+        idx = np.clip(np.searchsorted(label_t, edges), 1, label_t.size - 1)
+        nearer_left = edges - label_t[idx - 1] <= label_t[idx] - edges
+
+        return label[np.where(nearer_left, idx - 1, idx)]
+
     def covariate_edges(self, params: BinParams = BinParams()) -> np.ndarray:
         """Edges of the covariate bins, i.e. of the design matrix columns.
 

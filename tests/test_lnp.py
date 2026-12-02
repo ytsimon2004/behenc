@@ -103,6 +103,62 @@ def test_binned_activity_differs_per_neuron(data, params):
     assert a.sum() == pytest.approx(data.activity[0].sum(), rel=1e-6)
 
 
+def test_bin_labels_one_label_per_time_bin(data, params, times):
+    lap = ((times * 12) // TRACK_LENGTH).astype(int)
+    labels = data.bin_labels(times, lap, params)
+
+    assert labels.shape == (data.design_matrix(params).shape[0],)
+    assert labels.dtype == lap.dtype
+
+
+def test_bin_labels_are_monotonic_for_a_lap_counter(data, params, times):
+    lap = ((times * 12) // TRACK_LENGTH).astype(int)
+    labels = data.bin_labels(times, lap, params)
+
+    assert np.all(np.diff(labels) >= 0)
+    assert labels[0] == 0
+    assert labels[-1] == lap[-1]
+
+
+def test_bin_labels_resamples_a_coarser_clock(data, params):
+    """The label may be sampled far more slowly than the design matrix."""
+    coarse_t = np.arange(0, DURATION, 1.0)
+    coarse = np.arange(coarse_t.size)
+    labels = data.bin_labels(coarse_t, coarse, params)
+
+    assert labels.shape[0] == data.design_matrix(params).shape[0]
+    assert set(np.unique(labels)) <= set(coarse)
+
+
+def test_bin_labels_takes_the_nearest_sample(data, params):
+    """Each bin takes the closer of the two labels straddling it, not the later one."""
+    edges = data.time_edges(params)
+    label_t = np.array([edges[0] - 0.01, edges[5], DURATION])
+    labels = data.bin_labels(label_t, np.array([10, 20, 30]), params)
+
+    assert labels[0] == 10   # 0.01 before the first label, 0.5 after
+    assert labels[1] == 10   # still nearer the first label than the second
+    assert labels[5] == 20   # lands exactly on the second
+
+
+def test_bin_labels_rejects_length_mismatch(data, params, times):
+    with pytest.raises(ValueError, match='same clock'):
+        data.bin_labels(times, times[:-1], params)
+
+
+def test_bin_labels_rejects_unsorted_times(data, params, times):
+    with pytest.raises(ValueError, match='must be increasing'):
+        data.bin_labels(times[::-1], times, params)
+
+
+def test_bin_labels_feed_cross_validate(data, params, times):
+    lap = ((times * 12) // TRACK_LENGTH).astype(int)
+    x, y = data.prepare_xy(params, neuron=0)
+    res = cross_validate(x, y, groups=data.bin_labels(times, lap, params))
+
+    assert len(res.folds) == 5
+
+
 def test_covariate_edges_span_the_range(data, params):
     edges = data.covariate_edges(params)
 
