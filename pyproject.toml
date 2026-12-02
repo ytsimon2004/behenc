@@ -13,11 +13,13 @@ dependencies = [
     "scipy>=1.14",
     "numba>=0.59.0",
     "scikit-learn>=1.7.0",
+    "ipykernel>=7.4.0",
 ]
 
 [project.optional-dependencies]
 # The IBL design matrix is not vendored here; behenc.ibl forwards to upstream.
 ibl = ["neurencoding"]
+test = ["stimpyp", "neuralib-parser", "neuralib-imaging"]
 
 [build-system]
 requires = ["hatchling"]
@@ -28,5 +30,7 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "nbconvert>=7.17.2",
+    "nbformat>=5.11.1",
     "pytest>=9.2.0",
 ]
