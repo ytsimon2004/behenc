@@ -1,0 +1,141 @@
+"""Plotting helpers for LNP fits.
+
+Each function draws into a single ``Axes`` and returns it, so callers compose their own
+figures. Passing ``ax=None`` creates a figure, which is convenient in a notebook but
+rarely what you want inside a loop.
+"""
+from __future__ import annotations
+
+from typing import Mapping, Sequence
+
+import numpy as np
+from matplotlib.axes import Axes
+
+from ._model import BinParams, LNPInput, LNPResult
+
+__all__ = [
+    'plot_tuning',
+    'plot_score_comparison',
+    'plot_score_distribution',
+]
+
+_OBSERVED = '#2b6cb0'
+_FITTED = '#dd6b20'
+
+
+def _axes(ax: Axes | None, **kwargs) -> Axes:
+    if ax is not None:
+        return ax
+    import matplotlib.pyplot as plt
+    return plt.subplots(**kwargs)[1]
+
+
+def plot_tuning(data: LNPInput,
+                result: LNPResult,
+                params: BinParams = BinParams(),
+                neuron: int | None = None,
+                ax: Axes | None = None,
+                normalize: bool = True) -> Axes:
+    """Draw the observed tuning curve and the one the model learned.
+
+    The two curves are in different units: :meth:`LNPInput.empirical_tuning` is activity
+    per sample, while :meth:`LNPResult.tuning` predicts activity per design matrix time
+    bin, so they differ by the number of samples a bin collapses. ``normalize`` divides
+    each by its own mean, which compares their shape and is almost always what you want;
+    turn it off only when the two are already on one scale.
+
+    :param data: The input the result was fitted from. `LNPInput`
+    :param result: Cross-validated fit of ``neuron``. `LNPResult`
+    :param params: The binning the fit used. `BinParams`
+    :param neuron: Which neuron to take from a 2D ``activity``. `int | None`
+    :param ax: Axes to draw into; a new figure is made when ``None``. `Axes | None`
+    :param normalize: Scale both curves to a mean of 1. `bool`
+    """
+    ax = _axes(ax)
+
+    centers = data.covariate_centers(params)
+    observed = data.empirical_tuning(params, neuron=neuron)
+    fitted = result.tuning()
+
+    if normalize:
+        observed = observed / observed.mean()
+        fitted = fitted / fitted.mean()
+
+    ax.plot(centers, observed, color=_OBSERVED, lw=1.6, label='observed')
+    ax.plot(centers, fitted, color=_FITTED, lw=2.4, label='Poisson GLM')
+
+    ax.set_ylabel('activity / mean' if normalize else 'activity')
+    ax.legend(frameon=False, fontsize=9)
+    ax.spines[['top', 'right']].set_visible(False)
+
+    return ax
+
+
+def plot_score_comparison(x: np.ndarray,
+                          y: np.ndarray,
+                          xlabel: str,
+                          ylabel: str,
+                          ax: Axes | None = None,
+                          lower: float | None = None) -> Axes:
+    """Scatter one score against another over a unity line, on shared square limits.
+
+    Points above the line gained from whatever ``y`` changed. Shared limits are what make
+    that readable, so a few extreme points can squash the rest; ``lower`` clips them off
+    and the count that fell outside is written into the axis label.
+
+    :param x: Score per neuron on one setting. `Array[float, U]`
+    :param y: The same neurons on another. `Array[float, U]`
+    :param xlabel: Axis label for ``x``. `str`
+    :param ylabel: Axis label for ``y``. `str`
+    :param ax: Axes to draw into; a new figure is made when ``None``. `Axes | None`
+    :param lower: Clip the axes at this value instead of at the data minimum. `float | None`
+    """
+    ax = _axes(ax, figsize=(4.6, 4.4))
+
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    if x.shape != y.shape:
+        raise ValueError(f'x has {x.shape[0]} scores but y has {y.shape[0]}')
+
+    finite = np.isfinite(x) & np.isfinite(y)
+    lo = float(min(x[finite].min(), y[finite].min())) if lower is None else lower
+    hi = float(max(x[finite].max(), y[finite].max()))
+    pad = (hi - lo) * 0.05
+
+    ax.scatter(x, y, s=14, alpha=.5, color=_OBSERVED)
+    ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], 'k--', lw=1, alpha=.5)
+    ax.axhline(0, color='k', lw=.6)
+    ax.axvline(0, color='k', lw=.6)
+    ax.set_xlim(lo - pad, hi + pad)
+    ax.set_ylim(lo - pad, hi + pad)
+
+    clipped = int((finite & ((x < lo - pad) | (y < lo - pad))).sum())
+    ax.set_xlabel(f'{xlabel} ({clipped} off axis)' if clipped else xlabel)
+    ax.set_ylabel(ylabel)
+    ax.spines[['top', 'right']].set_visible(False)
+
+    return ax
+
+
+def plot_score_distribution(scores: Mapping[str, Sequence[float]],
+                            ax: Axes | None = None,
+                            ylabel: str = 'd2') -> Axes:
+    """Box-plot one score across several settings, one box per key.
+
+    :param scores: Setting name to that setting's score per neuron. `Mapping[str, Array[float, U]]`
+    :param ax: Axes to draw into; a new figure is made when ``None``. `Axes | None`
+    :param ylabel: Label for the score axis. `str`
+    """
+    ax = _axes(ax, figsize=(5, 4))
+
+    if not scores:
+        raise ValueError('scores is empty')
+
+    values = [np.asarray(v, dtype=float) for v in scores.values()]
+    ax.boxplot([v[np.isfinite(v)] for v in values],
+               tick_labels=list(scores), showfliers=False)
+    ax.axhline(0, color='k', lw=.6)
+    ax.set_ylabel(ylabel)
+    ax.spines[['top', 'right']].set_visible(False)
+
+    return ax

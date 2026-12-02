@@ -7,6 +7,11 @@ from ._model import (
     cross_validate,
     foreach_evaluate,
 )
+from ._plot import (
+    plot_tuning,
+    plot_score_comparison,
+    plot_score_distribution,
+)
 
 __all__ = [
     'BinParams',
@@ -15,4 +20,7 @@ __all__ = [
     'LNPResult',
     'cross_validate',
     'foreach_evaluate',
+    'plot_tuning',
+    'plot_score_comparison',
+    'plot_score_distribution',
 ]

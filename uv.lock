@@ -238,6 +238,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "ipykernel" },
+    { name = "matplotlib" },
     { name = "numba" },
     { name = "numpy" },
     { name = "polars" },
@@ -265,6 +266,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "ipykernel", specifier = ">=7.4.0" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "neuralib-imaging", marker = "extra == 'test'" },
     { name = "neuralib-parser", marker = "extra == 'test'" },
     { name = "neurencoding", marker = "extra == 'ibl'" },

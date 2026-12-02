@@ -110,6 +110,47 @@ class LNPInput:
             raise ValueError('recording is shorter than one time bin')
         return ret
 
+    def covariate_edges(self, params: BinParams = BinParams()) -> np.ndarray:
+        """Edges of the covariate bins, i.e. of the design matrix columns.
+
+        :param params: Binning parameters. `BinParams`
+        :return: ``(params.n_bins + 1,)``. `Array[float, B1]`
+        """
+        low, high = params.covariate_range or (np.nanmin(self.covariate), np.nanmax(self.covariate))
+        if not high > low:
+            raise ValueError(f'covariate range must be increasing, got ({low}, {high})')
+        return np.linspace(low, high, params.n_bins + 1)
+
+    def covariate_centers(self, params: BinParams = BinParams()) -> np.ndarray:
+        """Midpoint of each covariate bin, for plotting against a tuning curve.
+
+        :param params: Binning parameters. `BinParams`
+        :return: ``(params.n_bins,)``. `Array[float, B]`
+        """
+        edges = self.covariate_edges(params)
+        return edges[:-1] + np.diff(edges) / 2
+
+    def empirical_tuning(self, params: BinParams = BinParams(),
+                         neuron: int | None = None) -> np.ndarray:
+        """Mean activity per covariate bin, normalized by occupancy.
+
+        The tuning curve the data shows, with no model in it, so it can be compared
+        against :meth:`LNPResult.tuning`. Bins the animal never visited come back as 0.
+
+        :param params: Binning parameters. `BinParams`
+        :param neuron: Which neuron to take from a 2D ``activity``. Required if there is
+            more than one. `int | None`
+        :return: ``(params.n_bins,)``. `Array[float, B]`
+        """
+        activity = self.activity if self.activity.ndim == 1 else self.activity[self._neuron_index(neuron)]
+        edges = self.covariate_edges(params)
+
+        occupancy, _ = np.histogram(self.covariate, bins=edges)
+        total, _ = np.histogram(self.covariate, bins=edges, weights=activity)
+
+        return np.divide(total, occupancy, out=np.zeros_like(total, dtype=float),
+                         where=occupancy > 0)
+
     def design_matrix(self, params: BinParams = BinParams(),
                       normalize: bool = False) -> np.ndarray:
         """Bin the covariate into a design matrix.
@@ -122,13 +163,8 @@ class LNPInput:
             instead of sample counts. `bool`
         :return: ``(n_time_bins, params.n_bins)``. `Array[float, [T, B]]`
         """
-        low, high = params.covariate_range or (np.nanmin(self.covariate), np.nanmax(self.covariate))
-        if not high > low:
-            raise ValueError(f'covariate range must be increasing, got ({low}, {high})')
-
-        c_edges = np.linspace(low, high, params.n_bins + 1)
         ret, _, _ = np.histogram2d(self.t, self.covariate,
-                                   bins=[self.time_edges(params), c_edges])
+                                   bins=[self.time_edges(params), self.covariate_edges(params)])
 
         if normalize:
             total = ret.sum(axis=1, keepdims=True)

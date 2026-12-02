@@ -103,6 +103,63 @@ def test_binned_activity_differs_per_neuron(data, params):
     assert a.sum() == pytest.approx(data.activity[0].sum(), rel=1e-6)
 
 
+def test_covariate_edges_span_the_range(data, params):
+    edges = data.covariate_edges(params)
+
+    assert edges.size == params.n_bins + 1
+    assert edges[0] == pytest.approx(data.covariate.min())
+    assert edges[-1] == pytest.approx(data.covariate.max())
+
+
+def test_covariate_edges_honour_an_explicit_range(data):
+    params = BinParams(temporal_hz=10.0, n_bins=10, covariate_range=(0.0, TRACK_LENGTH))
+
+    assert data.covariate_edges(params)[[0, -1]] == pytest.approx([0.0, TRACK_LENGTH])
+
+
+def test_covariate_centers_sit_between_edges(data, params):
+    edges = data.covariate_edges(params)
+    centers = data.covariate_centers(params)
+
+    assert centers.size == params.n_bins
+    assert np.all(centers > edges[:-1])
+    assert np.all(centers < edges[1:])
+
+
+def test_empirical_tuning_recovers_the_field(data, params):
+    tuning = data.empirical_tuning(params, neuron=0)
+
+    expected = FIELD_CENTRE / TRACK_LENGTH * params.n_bins
+    assert tuning.shape == (params.n_bins,)
+    assert abs(int(np.argmax(tuning)) - expected) <= 2
+
+
+def test_empirical_tuning_is_flat_for_an_untuned_neuron(data, params):
+    tuning = data.empirical_tuning(params, neuron=1)
+
+    assert tuning.std() / tuning.mean() < 0.2
+
+
+def test_empirical_tuning_is_zero_where_unvisited(times, params):
+    """A covariate range wider than the data leaves the outer bins empty."""
+    half = LNPInput(t=times, covariate=(times * 12) % TRACK_LENGTH,
+                    activity=np.ones_like(times))
+    wide = BinParams(temporal_hz=params.temporal_hz, n_bins=10,
+                     covariate_range=(0.0, TRACK_LENGTH * 2))
+
+    tuning = half.empirical_tuning(wide)
+    assert np.all(tuning[5:] == 0)
+    assert np.all(tuning[:5] > 0)
+
+
+def test_empirical_tuning_divides_by_occupancy(data, params):
+    """Uniform activity gives a flat curve even where occupancy is not uniform."""
+    uniform = LNPInput(t=data.t, covariate=data.covariate,
+                       activity=np.full_like(data.t, 3.0))
+
+    assert np.allclose(uniform.empirical_tuning(params), 3.0)
+
+
 def test_time_edges_span_the_recording(data, params):
     edges = data.time_edges(params)
 
