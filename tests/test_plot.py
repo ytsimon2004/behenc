@@ -81,6 +81,40 @@ def test_plot_tuning_x_is_the_covariate(data, result, params):
     assert np.allclose(ax.lines[0].get_xdata(), data.covariate_centers(params))
 
 
+@pytest.fixture
+def two_neurons() -> LNPInput:
+    """Two neurons with fields at opposite ends, so a swap is unmissable."""
+    times = np.arange(0, DURATION, 1 / SAMPLING_RATE)
+    position = (times * 12) % TRACK_LENGTH
+    rng = np.random.default_rng(1)
+    rates = [0.3 + 3.0 * np.exp(-((position - c) ** 2) / (2 * 8 ** 2)) for c in (25.0, 75.0)]
+    return LNPInput(t=times, covariate=position,
+                    activity=np.stack([rng.poisson(r / SAMPLING_RATE * 10) for r in rates]).astype(float))
+
+
+def test_plot_tuning_draws_the_requested_neuron(two_neurons, params):
+    for neuron, centre in ((0, 25.0), (1, 75.0)):
+        result = cross_validate(*two_neurons.prepare_xy(params, neuron=neuron))
+        ax = plot_tuning(two_neurons, result, params, neuron=neuron)
+
+        observed = ax.lines[0].get_ydata()
+        expected = two_neurons.empirical_tuning(params, neuron=neuron)
+        assert np.allclose(observed, expected / expected.mean())
+
+        peak = two_neurons.covariate_centers(params)[np.argmax(observed)]
+        assert abs(peak - centre) < 5.0
+        plt.close('all')
+
+
+def test_plot_tuning_neurons_do_not_collide(two_neurons, params):
+    curves = []
+    for neuron in (0, 1):
+        result = cross_validate(*two_neurons.prepare_xy(params, neuron=neuron))
+        curves.append(plot_tuning(two_neurons, result, params, neuron=neuron).lines[0].get_ydata())
+
+    assert not np.allclose(curves[0], curves[1])
+
+
 def test_plot_score_comparison_is_square_around_unity():
     x = np.array([0.0, 0.1, 0.2])
     y = np.array([0.05, 0.15, 0.3])
