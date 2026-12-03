@@ -9,6 +9,7 @@ from ._model import (
 )
 from ._plot import (
     plot_tuning,
+    plot_prediction,
     plot_score_comparison,
     plot_score_distribution,
 )
@@ -21,6 +22,7 @@ __all__ = [
     'cross_validate',
     'foreach_evaluate',
     'plot_tuning',
+    'plot_prediction',
     'plot_score_comparison',
     'plot_score_distribution',
 ]

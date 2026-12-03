@@ -15,6 +15,7 @@ from ._model import BinParams, LNPInput, LNPResult
 
 __all__ = [
     'plot_tuning',
+    'plot_prediction',
     'plot_score_comparison',
     'plot_score_distribution',
 ]
@@ -94,6 +95,82 @@ def plot_tuning(data: LNPInput,
 
     ax.set_ylabel({'mean': 'activity / mean', 'rate': 'activity / s',
                    'raw': 'activity'}[scale])
+    ax.legend(frameon=False, fontsize=9)
+    ax.spines[['top', 'right']].set_visible(False)
+
+    return ax
+
+
+def plot_prediction(data: LNPInput,
+                    result: LNPResult,
+                    params: BinParams = BinParams(),
+                    neuron: int | None = None,
+                    ax: Axes | None = None,
+                    time_range: tuple[float, float] | None = None,
+                    scale: str = 'rate',
+                    normalize: bool = True) -> Axes:
+    """Draw measured activity and the model's prediction against time.
+
+    The companion view to :func:`plot_tuning`: the same fit, read along the recording
+    instead of along the covariate. It answers the question a tuning curve cannot — does
+    this neuron go up when the model says it should, on this lap, at this moment — and it
+    is where a model that fits the average but misses the dynamics shows itself.
+
+    The prediction is the model's expectation given the covariate, ``exp(intercept +
+    X w)`` from the best fold's weights. It is **not** an out-of-sample trace: most of the
+    window was in that fold's training data, so read it as what the model can express,
+    and take :attr:`LNPResult.d2` as the held-out number. Bins the animal supplied no
+    samples for are left blank rather than predicted from an empty design matrix row.
+
+    A whole session at 10 Hz is tens of thousands of points, which plots as a solid
+    block; pass ``time_range`` to cut a window worth looking at.
+
+    :param data: The input the result was fitted from. `LNPInput`
+    :param result: Cross-validated fit of ``neuron``. `LNPResult`
+    :param params: The binning the fit used. `BinParams`
+    :param neuron: Which neuron to take from a 2D ``activity``. `int | None`
+    :param ax: Axes to draw into; a new figure is made when ``None``. `Axes | None`
+    :param time_range: ``(start, stop)`` in seconds; the whole recording when ``None``.
+        `tuple[float, float] | None`
+    :param scale: ``'rate'`` for activity per second, ``'raw'`` for activity per time
+        bin. `str`
+    :param normalize: Row-normalize the design matrix before predicting. Must match what
+        the fit used, or the prediction is drawn from weights that mean something else.
+        `bool`
+    """
+    if scale not in ('rate', 'raw'):
+        raise ValueError(f"scale must be 'rate' or 'raw', got {scale!r}")
+
+    ax = _axes(ax, figsize=(10, 3.2))
+
+    edges = data.time_edges(params)
+    centers = edges[:-1] + np.diff(edges) / 2
+    design = data.design_matrix(params, normalize=normalize)
+
+    observed = data.binned_activity(params, neuron=neuron)
+    predicted = np.exp(result.best.intercept + design @ result.best.coef)
+    predicted[design.sum(axis=1) <= 0] = np.nan
+
+    if scale == 'rate':
+        observed = observed * params.temporal_hz
+        predicted = predicted * params.temporal_hz
+
+    if time_range is not None:
+        start, stop = time_range
+        if not stop > start:
+            raise ValueError(f'time_range must be increasing, got ({start}, {stop})')
+        keep = (centers >= start) & (centers < stop)
+        if not keep.any():
+            raise ValueError(f'no time bins fall in ({start}, {stop}); the recording '
+                             f'spans {centers[0]:.1f} to {centers[-1]:.1f} s')
+        centers, observed, predicted = centers[keep], observed[keep], predicted[keep]
+
+    ax.plot(centers, observed, color=_OBSERVED, lw=1.0, label='observed')
+    ax.plot(centers, predicted, color=_FITTED, lw=1.8, label='Poisson GLM')
+
+    ax.set_xlabel('time (s)')
+    ax.set_ylabel('activity / s' if scale == 'rate' else 'activity / bin')
+    ax.set_xlim(centers[0], centers[-1])
     ax.legend(frameon=False, fontsize=9)
     ax.spines[['top', 'right']].set_visible(False)
 

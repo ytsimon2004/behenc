@@ -5,8 +5,8 @@ import pytest
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-from behenc.lnp import (BinParams, LNPInput, cross_validate, plot_score_comparison,
-                        plot_score_distribution, plot_tuning)
+from behenc.lnp import (BinParams, LNPInput, cross_validate, plot_prediction,
+                        plot_score_comparison, plot_score_distribution, plot_tuning)
 
 SAMPLING_RATE = 30.0
 DURATION = 300.0
@@ -105,6 +105,71 @@ def test_plot_tuning_error_band_scales_with_the_curve(data, result, params):
 
     assert lower == pytest.approx((observed - expected).min())
     assert upper == pytest.approx((observed + expected).max())
+
+
+def test_plot_prediction_draws_both_traces_against_time(data, result, params):
+    ax = plot_prediction(data, result, params)
+
+    assert [line.get_label() for line in ax.lines] == ['observed', 'Poisson GLM']
+    assert ax.get_xlabel() == 'time (s)'
+    observed = ax.lines[0].get_ydata()
+    assert observed == pytest.approx(data.binned_activity(params) * params.temporal_hz)
+
+
+def test_plot_prediction_follows_the_fitted_weights(data, result, params):
+    ax = plot_prediction(data, result, params)
+
+    design = data.design_matrix(params, normalize=True)
+    expected = np.exp(result.best.intercept + design @ result.best.coef) * params.temporal_hz
+
+    assert ax.lines[1].get_ydata() == pytest.approx(expected)
+
+
+def test_plot_prediction_restricts_to_the_time_window(data, result, params):
+    ax = plot_prediction(data, result, params, time_range=(100.0, 110.0))
+
+    t = ax.lines[0].get_xdata()
+    assert t.size == pytest.approx(10 * params.temporal_hz, abs=1)
+    assert 100.0 <= t.min() and t.max() < 110.0
+
+
+def test_plot_prediction_window_matches_the_full_trace(data, result, params):
+    """Cutting a window must not change the values inside it."""
+    whole = plot_prediction(data, result, params).lines[0].get_ydata()
+    window = plot_prediction(data, result, params, time_range=(100.0, 110.0)).lines[0].get_ydata()
+
+    start = int(100.0 * params.temporal_hz)
+    assert window == pytest.approx(whole[start:start + window.size])
+
+
+def test_plot_prediction_raw_scale_is_activity_per_bin(data, result, params):
+    ax = plot_prediction(data, result, params, scale='raw')
+
+    assert ax.lines[0].get_ydata() == pytest.approx(data.binned_activity(params))
+    assert ax.get_ylabel() == 'activity / bin'
+
+
+def test_plot_prediction_leaves_unsampled_bins_blank(params):
+    """A gap in the recording must break the line, not predict from an empty row."""
+    times = np.arange(0, DURATION, 1 / SAMPLING_RATE)
+    keep = (times < 100) | (times > 110)
+    gapped = LNPInput(t=times[keep], covariate=(times[keep] * 12) % TRACK_LENGTH,
+                      activity=np.ones(keep.sum()))
+    result = cross_validate(*gapped.prepare_xy(params, normalize=True))
+
+    predicted = plot_prediction(gapped, result, params).lines[1].get_ydata()
+    assert np.isnan(predicted).any()
+    assert not np.isnan(predicted[:int(100 * params.temporal_hz)]).any()
+
+
+def test_plot_prediction_rejects_an_empty_window(data, result, params):
+    with pytest.raises(ValueError, match='no time bins'):
+        plot_prediction(data, result, params, time_range=(DURATION + 10, DURATION + 20))
+
+
+def test_plot_prediction_rejects_a_backwards_window(data, result, params):
+    with pytest.raises(ValueError, match='increasing'):
+        plot_prediction(data, result, params, time_range=(110.0, 100.0))
 
 
 def test_plot_tuning_peaks_agree(data, result, params):
