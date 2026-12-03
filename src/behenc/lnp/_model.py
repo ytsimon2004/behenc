@@ -70,6 +70,21 @@ class LNPInput:
     def n_neurons(self) -> int:
         return 1 if self.activity.ndim == 1 else self.activity.shape[0]
 
+    @property
+    def sample_rate(self) -> float:
+        """Samples per second, from the median interval between samples.
+
+        The median rather than the mean, so that a masked recording — running samples
+        only, one block of a session — still reports the rate it was sampled at instead
+        of an average flattened by the gaps.
+        """
+        if self.t.size < 2:
+            raise ValueError('sample rate needs at least two samples')
+        dt = float(np.median(np.diff(self.t)))
+        if not dt > 0:
+            raise ValueError(f'sample times must increase, got a median interval of {dt}')
+        return 1.0 / dt
+
     @classmethod
     def of(cls, covariate_t: np.ndarray,
            covariate: np.ndarray,
@@ -180,6 +195,38 @@ class LNPInput:
 
         return np.divide(total, occupancy, out=np.zeros_like(total, dtype=float),
                          where=occupancy > 0)
+
+    def empirical_tuning_sem(self, params: BinParams = BinParams(),
+                             neuron: int | None = None) -> np.ndarray:
+        """Standard error of :meth:`empirical_tuning`, over the samples in each bin.
+
+        Mostly a readout of how well each bin was sampled: a bin the animal crossed twice
+        gets a wide error, one it dwelt in for a minute a narrow one. Treat it as that
+        rather than as a confidence interval, because samples within a bin are
+        autocorrelated — consecutive samples of a slowly varying covariate are not
+        independent observations, so this understates the true uncertainty. An interval
+        you can test against has to resample whole laps or trials.
+
+        Bins holding fewer than two samples come back as 0.
+
+        :param params: Binning parameters. `BinParams`
+        :param neuron: Which neuron to take from a 2D ``activity``. Required if there is
+            more than one. `int | None`
+        :return: ``(params.n_bins,)``. `Array[float, B]`
+        """
+        activity = self.activity if self.activity.ndim == 1 else self.activity[self._neuron_index(neuron)]
+        edges = self.covariate_edges(params)
+
+        occupancy, _ = np.histogram(self.covariate, bins=edges)
+        total, _ = np.histogram(self.covariate, bins=edges, weights=activity)
+        squares, _ = np.histogram(self.covariate, bins=edges, weights=activity ** 2)
+
+        enough = occupancy > 1
+        mean = np.divide(total, occupancy, out=np.zeros_like(total, dtype=float), where=enough)
+        second = np.divide(squares, occupancy, out=np.zeros_like(squares, dtype=float), where=enough)
+        variance = np.maximum(second - mean ** 2, 0.0)
+
+        return np.sqrt(np.divide(variance, occupancy, out=np.zeros_like(variance), where=enough))
 
     def design_matrix(self, params: BinParams = BinParams(),
                       normalize: bool = False) -> np.ndarray:

@@ -216,6 +216,52 @@ def test_empirical_tuning_divides_by_occupancy(data, params):
     assert np.allclose(uniform.empirical_tuning(params), 3.0)
 
 
+def test_empirical_tuning_sem_is_zero_for_constant_activity(data, params):
+    flat = LNPInput(t=data.t, covariate=data.covariate,
+                    activity=np.full_like(data.t, 3.0))
+
+    assert np.allclose(flat.empirical_tuning_sem(params), 0.0)
+
+
+def test_empirical_tuning_sem_matches_the_per_bin_standard_error(data, params):
+    sem = data.empirical_tuning_sem(params, neuron=0)
+    edges = data.covariate_edges(params)
+    activity = data.activity[0]
+
+    for i in (10, 25, 40):
+        inside = activity[(data.covariate >= edges[i]) & (data.covariate < edges[i + 1])]
+        assert sem[i] == pytest.approx(inside.std() / np.sqrt(inside.size), rel=1e-6)
+
+
+def test_empirical_tuning_sem_is_zero_where_a_bin_holds_too_few_samples(times, params):
+    sparse = LNPInput(t=times[:2], covariate=np.array([0.0, TRACK_LENGTH]),
+                      activity=np.array([1.0, 5.0]))
+    wide = BinParams(temporal_hz=params.temporal_hz, n_bins=2,
+                     covariate_range=(0.0, TRACK_LENGTH))
+
+    assert np.allclose(sparse.empirical_tuning_sem(wide), 0.0)
+
+
+def test_sample_rate_reads_the_sampling_interval(data):
+    assert data.sample_rate == pytest.approx(SAMPLING_RATE)
+
+
+def test_sample_rate_survives_a_masked_recording(data):
+    """Dropping the samples between laps must not flatten the rate into the gaps."""
+    keep = data.covariate < TRACK_LENGTH / 2
+    masked = LNPInput(t=data.t[keep], covariate=data.covariate[keep],
+                      activity=data.activity[:, keep])
+
+    assert masked.sample_rate == pytest.approx(SAMPLING_RATE)
+
+
+def test_sample_rate_rejects_a_recording_it_cannot_measure(times):
+    one = LNPInput(t=times[:1], covariate=times[:1], activity=times[:1])
+
+    with pytest.raises(ValueError, match='two samples'):
+        _ = one.sample_rate
+
+
 def test_time_edges_span_the_recording(data, params):
     edges = data.time_edges(params)
 

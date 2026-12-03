@@ -35,36 +35,65 @@ def plot_tuning(data: LNPInput,
                 params: BinParams = BinParams(),
                 neuron: int | None = None,
                 ax: Axes | None = None,
-                normalize: bool = True) -> Axes:
+                scale: str = 'mean',
+                error: bool = False) -> Axes:
     """Draw the observed tuning curve and the one the model learned.
 
-    The two curves are in different units: :meth:`LNPInput.empirical_tuning` is activity
-    per sample, while :meth:`LNPResult.tuning` predicts activity per design matrix time
-    bin, so they differ by the number of samples a bin collapses. ``normalize`` divides
-    each by its own mean, which compares their shape and is almost always what you want;
-    turn it off only when the two are already on one scale.
+    The two curves arrive in different units: :meth:`LNPInput.empirical_tuning` is
+    activity per sample, while :meth:`LNPResult.tuning` predicts activity per design
+    matrix time bin, so they differ by the number of samples a bin collapses. ``scale``
+    decides what to do about that:
+
+    - ``'mean'`` divides each curve by its own mean, comparing shape alone. The default,
+      and what you want when the activity is not in countable units — a deconvolved
+      calcium amplitude has no rate to report.
+    - ``'rate'`` puts both on one axis in activity per second, by multiplying the
+      observed curve by :attr:`LNPInput.sample_rate` and the fitted one by
+      ``params.temporal_hz``. For spike counts that is a firing rate, and the gap between
+      the curves becomes readable as spikes the model is missing rather than as shape.
+    - ``'raw'`` leaves each in the unit it came in, which only makes sense when the two
+      already share a scale.
 
     :param data: The input the result was fitted from. `LNPInput`
     :param result: Cross-validated fit of ``neuron``. `LNPResult`
     :param params: The binning the fit used. `BinParams`
     :param neuron: Which neuron to take from a 2D ``activity``. `int | None`
     :param ax: Axes to draw into; a new figure is made when ``None``. `Axes | None`
-    :param normalize: Scale both curves to a mean of 1. `bool`
+    :param scale: ``'mean'``, ``'rate'`` or ``'raw'``; see above. `str`
+    :param error: Shade +/-1 SEM around the observed curve. Reads as how well each bin
+        was sampled rather than as a testable interval; see
+        :meth:`LNPInput.empirical_tuning_sem`. `bool`
     """
+    if scale not in ('mean', 'rate', 'raw'):
+        raise ValueError(f"scale must be 'mean', 'rate' or 'raw', got {scale!r}")
+
     ax = _axes(ax)
 
     centers = data.covariate_centers(params)
     observed = data.empirical_tuning(params, neuron=neuron)
     fitted = result.tuning()
+    sem = data.empirical_tuning_sem(params, neuron=neuron) if error else None
 
-    if normalize:
+    if scale == 'mean':
+        if sem is not None:
+            sem = sem / observed.mean()
         observed = observed / observed.mean()
         fitted = fitted / fitted.mean()
+    elif scale == 'rate':
+        observed = observed * data.sample_rate
+        fitted = fitted * params.temporal_hz
+        if sem is not None:
+            sem = sem * data.sample_rate
+
+    if sem is not None:
+        ax.fill_between(centers, observed - sem, observed + sem,
+                        color=_OBSERVED, alpha=0.25, lw=0, label='observed +/- SEM')
 
     ax.plot(centers, observed, color=_OBSERVED, lw=1.6, label='observed')
     ax.plot(centers, fitted, color=_FITTED, lw=2.4, label='Poisson GLM')
 
-    ax.set_ylabel('activity / mean' if normalize else 'activity')
+    ax.set_ylabel({'mean': 'activity / mean', 'rate': 'activity / s',
+                   'raw': 'activity'}[scale])
     ax.legend(frameon=False, fontsize=9)
     ax.spines[['top', 'right']].set_visible(False)
 

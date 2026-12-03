@@ -60,12 +60,51 @@ def test_plot_tuning_normalizes_both_curves(data, result, params):
         assert line.get_ydata().mean() == pytest.approx(1.0)
 
 
-def test_plot_tuning_without_normalize_keeps_raw_scale(data, result, params):
-    ax = plot_tuning(data, result, params, normalize=False)
+def test_plot_tuning_raw_scale_keeps_each_curve_as_it_came(data, result, params):
+    ax = plot_tuning(data, result, params, scale='raw')
 
     observed, fitted = (line.get_ydata() for line in ax.lines)
     assert observed.mean() == pytest.approx(data.empirical_tuning(params).mean())
     assert fitted.mean() == pytest.approx(result.tuning().mean())
+
+
+def test_plot_tuning_rate_scale_puts_both_curves_in_activity_per_second(data, result, params):
+    ax = plot_tuning(data, result, params, scale='rate')
+
+    observed, fitted = (line.get_ydata() for line in ax.lines)
+    assert observed == pytest.approx(data.empirical_tuning(params) * SAMPLING_RATE)
+    assert fitted == pytest.approx(result.tuning() * params.temporal_hz)
+
+
+def test_plot_tuning_rate_scale_makes_the_two_curves_comparable(data, result, params):
+    """The whole point of 'rate': a fitted curve that tracks the data now overlies it."""
+    ax = plot_tuning(data, result, params, scale='rate')
+    observed, fitted = (line.get_ydata() for line in ax.lines)
+
+    assert fitted.mean() == pytest.approx(observed.mean(), rel=0.1)
+
+
+def test_plot_tuning_rejects_an_unknown_scale(data, result, params):
+    with pytest.raises(ValueError, match='scale'):
+        plot_tuning(data, result, params, scale='hz')
+
+
+def test_plot_tuning_error_band_is_drawn_only_when_asked(data, result, params):
+    assert len(plot_tuning(data, result, params).collections) == 0
+    assert len(plot_tuning(data, result, params, error=True).collections) == 1
+
+
+def test_plot_tuning_error_band_scales_with_the_curve(data, result, params):
+    """A band left in per-sample units while the curve is in Hz would be invisible."""
+    ax = plot_tuning(data, result, params, scale='rate', error=True)
+
+    (band,) = ax.collections
+    lower, upper = band.get_paths()[0].vertices[:, 1].min(), band.get_paths()[0].vertices[:, 1].max()
+    observed = ax.lines[0].get_ydata()
+    expected = data.empirical_tuning_sem(params) * SAMPLING_RATE
+
+    assert lower == pytest.approx((observed - expected).min())
+    assert upper == pytest.approx((observed + expected).max())
 
 
 def test_plot_tuning_peaks_agree(data, result, params):
