@@ -272,7 +272,7 @@ requires-dist = [
     { name = "neuralib-imaging", marker = "extra == 'test'" },
     { name = "neuralib-metric", marker = "extra == 'test'" },
     { name = "neuralib-parser", marker = "extra == 'test'" },
-    { name = "neuralib-utils", marker = "extra == 'test'" },
+    { name = "neuralib-utils", marker = "extra == 'test'", specifier = ">=0.7.4" },
     { name = "neurencoding", marker = "extra == 'ibl'" },
     { name = "numba", specifier = ">=0.59.0" },
     { name = "numpy", specifier = ">=1.26" },
@@ -1881,7 +1881,7 @@ wheels = [
 
 [[package]]
 name = "neuralib-utils"
-version = "0.7.3"
+version = "0.7.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argclz" },
@@ -1897,9 +1897,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/98/8f/7fdc33215ee2ff5823ee4efabac8c8432e8b60108516dc9d566435c89458/neuralib_utils-0.7.3.tar.gz", hash = "sha256:ad07fa774e9f162e292b5c750f6ed3e387aa8575beec9cfd518bb92b882fa981", size = 86971, upload-time = "2026-05-16T13:05:38.122Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/b2/72aebd1ad9a3aff89ba0ba35d8a62c5e85abf5fc590c20e9fa4d26c2be71/neuralib_utils-0.7.4.tar.gz", hash = "sha256:6ac84f702ca459df950ea7dde609f27f86049d23e602a9a12cfa16b3c7f6d0a4", size = 87117, upload-time = "2026-12-03T11:00:34.508Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/2a/0a2cad0850339398e6d38aea54ef11ecd84409a629264c516d6a97bfd6c3/neuralib_utils-0.7.3-py3-none-any.whl", hash = "sha256:dc304518298daf440a7174552976cb2a562f6c5af44b231fe2ad6d20afee0935", size = 104816, upload-time = "2026-05-16T13:05:39.289Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/49/fe4e31ce4bca6a600edf1a5ee5dda9e159b3b7816fba083b8db3dcf9df66/neuralib_utils-0.7.4-py3-none-any.whl", hash = "sha256:7c8346ecd11c99aa8cc11d637838a64506bba36f631df20784e4445f46605fc9", size = 104897, upload-time = "2026-12-03T11:00:33.386Z" },
 ]
 
 [package.optional-dependencies]
