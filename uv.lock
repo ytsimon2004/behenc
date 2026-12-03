@@ -254,6 +254,7 @@ test = [
     { name = "neuralib-imaging" },
     { name = "neuralib-metric" },
     { name = "neuralib-parser" },
+    { name = "neuralib-utils" },
     { name = "stimpyp" },
 ]
 
@@ -271,6 +272,7 @@ requires-dist = [
     { name = "neuralib-imaging", marker = "extra == 'test'" },
     { name = "neuralib-metric", marker = "extra == 'test'" },
     { name = "neuralib-parser", marker = "extra == 'test'" },
+    { name = "neuralib-utils", marker = "extra == 'test'" },
     { name = "neurencoding", marker = "extra == 'ibl'" },
     { name = "numba", specifier = ">=0.59.0" },
     { name = "numpy", specifier = ">=1.26" },
